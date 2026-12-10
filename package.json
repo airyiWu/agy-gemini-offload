@@ -33,6 +33,7 @@
     "doctor": "node ./bin/cli.mjs doctor",
     "install:local": "node ./bin/cli.mjs install",
     "audit": "node ./skill/gemini-web-offload/scripts/verify-audit.mjs",
+    "usage": "node ./skill/gemini-web-offload/scripts/usage-ledger.mjs summary",
     "test": "node --test tests/*.test.mjs"
   }
 }

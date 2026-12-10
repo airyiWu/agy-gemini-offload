@@ -8,6 +8,7 @@ import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { analyzeAuditLog } from "./verify-audit.mjs";
+import { computeQuotaDiff, formatQuotaMarkdown, recordUsageEntry, summarizeUsage } from "./usage-ledger.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PAGE_DRIVER_PATH = join(__dirname, "page-driver.js");
@@ -128,7 +129,12 @@ async function discoverGeminiTarget(cdpUrl) {
   }
 
   const pages = targets.filter((t) => t.type === "page" && t.webSocketDebuggerUrl);
-  const geminiPage = pages.find((t) => typeof t.url === "string" && t.url.includes("gemini.google.com"));
+  const geminiPage = pages.find(
+    (t) =>
+      typeof t.url === "string" &&
+      t.url.includes("gemini.google.com") &&
+      !/\/usage(?:[/?#]|$)/i.test(t.url),
+  );
   if (geminiPage) return geminiPage;
 
   // Try creating a new Gemini tab via /json/new.
@@ -146,16 +152,57 @@ async function discoverGeminiTarget(cdpUrl) {
   );
 }
 
+async function readUsageTabViaCdp(cdpUrl, driverSrc, { reload = false } = {}) {
+  try {
+    const base = cdpUrl.replace(/\/+$/, "");
+    const resp = await fetch(`${base}/json/list`, { signal: AbortSignal.timeout(3000) });
+    if (!resp.ok) return null;
+    const targets = await resp.json();
+    const usagePage = targets.find(
+      (t) =>
+        t.type === "page" &&
+        t.webSocketDebuggerUrl &&
+        typeof t.url === "string" &&
+        /gemini\.google\.com\/usage(?:[/?#]|$)/i.test(t.url),
+    );
+    if (!usagePage) return null;
+
+    const session = new CdpSession(usagePage.webSocketDebuggerUrl);
+    await session.connect(5000);
+    try {
+      if (reload) {
+        await session.send("Page.reload", { ignoreCache: false }, 10000).catch(() => {});
+        await new Promise((r) => setTimeout(r, 1500));
+      }
+      await session.evaluate(
+        `window.__geminiOffload ? true : ((${driverSrc})(), true)`,
+        { awaitPromise: false, timeoutMs: 10000 },
+      );
+      return await session.evaluate(`window.__geminiOffload.readUsage()`, {
+        awaitPromise: false,
+        timeoutMs: 10000,
+      });
+    } finally {
+      session.close();
+    }
+  } catch {
+    return null;
+  }
+}
+
 async function runCdpOffload(opts) {
   const target = opts.wsUrl
     ? { webSocketDebuggerUrl: opts.wsUrl, url: "direct-ws" }
     : await discoverGeminiTarget(opts.cdpUrl);
 
+  const driverSrc = readFileSync(PAGE_DRIVER_PATH, "utf8").trim();
+  const webUsageBefore =
+    opts.trackUsage && !opts.wsUrl ? await readUsageTabViaCdp(opts.cdpUrl, driverSrc) : null;
+
   const session = new CdpSession(target.webSocketDebuggerUrl);
   await session.connect();
 
   try {
-    const driverSrc = readFileSync(PAGE_DRIVER_PATH, "utf8").trim();
     await session.evaluate(`(${driverSrc})()`, { awaitPromise: false, timeoutMs: 15000 });
 
     const deadline = Date.now() + opts.timeoutSec * 1000;
@@ -187,6 +234,37 @@ async function runCdpOffload(opts) {
       result.audit = analyzeAuditLog({ since: result.startedAt });
     }
 
+    if (opts.trackUsage) {
+      const webUsageAfter = !opts.wsUrl
+        ? await readUsageTabViaCdp(opts.cdpUrl, driverSrc, { reload: true })
+        : null;
+      const quota = computeQuotaDiff({ webBefore: webUsageBefore, webAfter: webUsageAfter });
+      const localToolMs = (result?.audit?.toolsUsed || []).reduce(
+        (acc, t) => acc + (t.totalMs || 0),
+        0,
+      );
+      const record = recordUsageEntry({
+        jobId: result?.jobId,
+        chatUrl: result?.chatUrl,
+        mode: result?.mode,
+        turns: 1,
+        elapsedMs: result?.elapsedMs ?? 0,
+        promptChars: result?.promptChars ?? opts.prompt.length,
+        promptTokensEst: result?.promptTokensEst ?? 0,
+        responseChars: result?.charCount ?? 0,
+        responseTokensEst: result?.responseTokensEst ?? 0,
+        localToolCalls: result?.audit?.totalCalls ?? 0,
+        nativeToolCalls: result?.audit?.nativeCalls ?? 0,
+        cuaToolCalls: result?.audit?.cuaCalls ?? 0,
+        localToolMs,
+        limitBanner: result?.limitBanner ?? null,
+        quota,
+      });
+      const summary = summarizeUsage();
+      result.quota = quota;
+      result.usageMarkdown = formatQuotaMarkdown(record, summary);
+    }
+
     return result;
   } finally {
     session.close();
@@ -205,6 +283,7 @@ function parseArgs(argv) {
     timeoutSec: 300,
     maxChars: 24000,
     verifyAudit: true,
+    trackUsage: true,
     format: "json",
   };
   let customMentions = false;
@@ -230,6 +309,7 @@ function parseArgs(argv) {
     else if (arg === "--timeout" && argv[i + 1]) opts.timeoutSec = Number(argv[++i]);
     else if (arg === "--max-chars" && argv[i + 1]) opts.maxChars = Number(argv[++i]);
     else if (arg === "--no-audit") opts.verifyAudit = false;
+    else if (arg === "--no-usage") opts.trackUsage = false;
     else if (arg === "--markdown") opts.format = "markdown";
     else if (arg === "-h" || arg === "--help") {
       console.log(`Usage: cdp-offload.mjs [options]
@@ -245,6 +325,7 @@ Options:
   --timeout <sec>           Total wait timeout in seconds (default: 300)
   --max-chars <N>           Truncate response after N chars (default: 24000)
   --no-audit                Skip ~/.config/gemination/audit.jsonl verification
+  --no-usage                Skip /usage sampling and ~/.config/agy-gemini-offload/usage.jsonl logging
   --markdown                Print markdown body instead of JSON`);
       process.exit(0);
     }

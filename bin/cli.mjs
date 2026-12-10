@@ -354,6 +354,8 @@ Commands:
       Apply, check, or revert the cross-platform cua-driver bridge inside Gemination.
   audit [--since <ISO>] [--minutes <N>] [--require-tools] [--compact]
       Inspect ~/.config/gemination/audit.jsonl to verify real @Gemination tool calls.
+  usage [summary|record] [options...]
+      Inspect or record dual-side quota usage (Antigravity + Gemini Web /usage).
   cdp-run [cdp-offload options...]
       Run a standalone single-command offload via Chrome CDP (--remote-debugging-port).`);
     process.exit(0);
@@ -371,6 +373,15 @@ Commands:
     const res = spawnSync(
       process.execPath,
       [join(SKILL_SRC, "scripts", "verify-audit.mjs"), ...rest],
+      { stdio: "inherit" },
+    );
+    process.exit(res.status ?? 1);
+  }
+  if (cmd === "usage") {
+    const usageArgs = rest.length === 0 || rest[0].startsWith("-") ? ["summary", ...rest] : rest;
+    const res = spawnSync(
+      process.execPath,
+      [join(SKILL_SRC, "scripts", "usage-ledger.mjs"), ...usageArgs],
       { stdio: "inherit" },
     );
     process.exit(res.status ?? 1);

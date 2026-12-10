@@ -506,7 +506,124 @@
 
   function getModeInfo() {
     const modeBtn = document.querySelector('[data-test-id="bard-mode-menu-button"]');
-    return modeBtn ? (modeBtn.innerText || modeBtn.getAttribute("aria-label") || "").trim() : null;
+    return modeBtn
+      ? (modeBtn.innerText || modeBtn.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim()
+      : null;
+  }
+
+  function estimateTokens(text) {
+    if (!text) return 0;
+    const str = String(text);
+    const cjk = (str.match(/[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/g) || []).length;
+    const other = str.length - cjk;
+    return Math.ceil(cjk * 0.7 + other * 0.25);
+  }
+
+  function detectLimitBanner() {
+    const selectors = ["bot-banner", "chat-app-banners", "chat-app-announcement-banners", '[role="alert"]'];
+    const limitRe = /reached your limit|usage limit|quota|rate limit|用量限额|已达.*上限|额度已用完|配额/i;
+    for (const sel of selectors) {
+      const nodes = [...document.querySelectorAll(sel)];
+      for (const node of nodes) {
+        if (!isVisible(node)) continue;
+        const text = (node.innerText || "").replace(/\s+/g, " ").trim();
+        if (text && limitRe.test(text)) {
+          return { detected: true, text: text.slice(0, 220) };
+        }
+      }
+    }
+    return null;
+  }
+
+  function parseUsageCard(text) {
+    if (!text) return null;
+    const lines = String(text)
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l && l !== "info");
+    const joined = lines.join("\n");
+    const pctMatch = joined.match(/(\d+(?:\.\d+)?)\s*%/);
+    const resetMatch =
+      joined.match(/(?:重置时间|resets?(?:\s+at|\s+on)?)\s*[:：]?\s*([^\n]+)/i) || null;
+    return {
+      label: lines[0] || null,
+      usedPercent: pctMatch ? Number(pctMatch[1]) : null,
+      resetText: resetMatch ? resetMatch[1].trim() : null,
+      raw: joined.slice(0, 200),
+    };
+  }
+
+  function readUsage() {
+    const island =
+      document.querySelector("[data-usage-island-root]") ||
+      document.querySelector("declared-route-island-page");
+    const isUsageUrl = /\/usage(?:[/?#]|$)/i.test(location.pathname || location.href || "");
+    if (!island && !isUsageUrl) {
+      return {
+        ok: false,
+        reason: "not_on_usage_page",
+        url: location.href,
+        capturedAt: new Date().toISOString(),
+      };
+    }
+
+    const scope = island || document.body;
+    const updatedEl = scope.querySelector('[data-testid="usage-updated"]');
+    const currentEl = scope.querySelector('[data-testid="current-usage"]');
+    const listItems = [...scope.querySelectorAll("li")];
+
+    const header = scope.querySelector("header");
+    let tier = null;
+    if (header) {
+      for (const el of header.querySelectorAll("span")) {
+        const t = (el.innerText || "").trim();
+        if (/^(ULTRA|PRO|PLUS|ADVANCED|FREE)$/.test(t)) {
+          tier = t;
+          break;
+        }
+      }
+      if (!tier) {
+        const headerText = (header.innerText || "").trim();
+        const tierMatch = headerText.match(/\b(ULTRA|PRO|PLUS|ADVANCED|FREE)\b/);
+        if (tierMatch) tier = tierMatch[1];
+      }
+    }
+
+    let current = currentEl ? parseUsageCard(currentEl.innerText) : null;
+    let weekly = null;
+
+    for (const li of listItems) {
+      const txt = (li.innerText || "").trim();
+      if (!txt) continue;
+      if (!current && /当前用量|current usage/i.test(txt)) {
+        current = parseUsageCard(txt);
+      } else if (!weekly && /每周限额|weekly limit|weekly usage/i.test(txt)) {
+        weekly = parseUsageCard(txt);
+      }
+    }
+
+    if (!weekly && listItems.length >= 2) {
+      const candidate = listItems.find((li) => li !== currentEl && /%/.test(li.innerText || ""));
+      if (candidate) weekly = parseUsageCard(candidate.innerText);
+    }
+
+    const updatedText = updatedEl
+      ? (updatedEl.innerText || "").trim()
+      : ((scope.innerText || "").match(/[^\n]*(?:前更新|updated\s+[^\n]*ago|just updated)[^\n]*/i)?.[0] || "").trim() || null;
+
+    const ok = Boolean(current?.usedPercent !== null && current?.usedPercent !== undefined) ||
+      Boolean(weekly?.usedPercent !== null && weekly?.usedPercent !== undefined);
+
+    return {
+      ok,
+      reason: ok ? null : "usage_cards_not_ready",
+      url: location.href,
+      capturedAt: new Date().toISOString(),
+      tier,
+      updatedText,
+      current,
+      weekly,
+    };
   }
 
   async function waitForCompletion(state, opts = {}) {
@@ -564,8 +681,12 @@
               chatUrl: location.href,
               mode: getModeInfo(),
               responseCount: responses.length,
+              promptChars: state.promptChars ?? 0,
+              promptTokensEst: state.promptTokensEst ?? 0,
               charCount: extracted.charCount,
+              responseTokensEst: estimateTokens(extracted.markdown),
               truncated: extracted.truncated,
+              limitBanner: detectLimitBanner(),
               markdown: extracted.markdown,
             };
           }
@@ -646,6 +767,8 @@
       chatUrl: location.href,
       lastStatus: "sending",
       attachedMentions: [],
+      promptChars: prompt.length,
+      promptTokensEst: estimateTokens(prompt),
     };
     window.__geminiOffloadState = state;
 
@@ -750,12 +873,16 @@
     offload,
     poll,
     readLatest,
+    readUsage,
     startNewChat,
     status,
     _internal: {
       domToMarkdown,
       extractResponse,
       detectApprovalPrompt,
+      detectLimitBanner,
+      estimateTokens,
+      parseUsageCard,
       findEditor,
       findSendButton,
       findStopButton,

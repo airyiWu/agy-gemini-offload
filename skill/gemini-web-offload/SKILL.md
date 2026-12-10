@@ -43,9 +43,14 @@ Antigravity (packages 1 brief)
 
 ### Path A: Default (`chrome-devtools` MCP — zero Chrome restart)
 
-#### Step 1 — Find the Gemini Web tab
-Call `chrome-devtools:list_pages` (skip if `pageId` is already known in this session) and pick the page whose URL starts with `https://gemini.google.com`.
-- If no Gemini tab is open, ask the user to open and sign in at `https://gemini.google.com/app` (or open it with `new_page`).
+#### Step 1 — Find the Gemini Web tab & capture pre-task quota (0 extra turns)
+In **one parallel tool round**:
+1. Call `chrome-devtools:list_pages` (skip if `pageId` is already known in this session) to find:
+   - The chat tab (`https://gemini.google.com/app...`, not `/usage`). If none is open, ask the user to open and sign in at `https://gemini.google.com/app` (or open it with `new_page`).
+   - An optional usage tab (`https://gemini.google.com/usage`, `usagePageId`).
+2. Call `swarm` with `action: "models"` and `all: true` to snapshot the current Antigravity model pool's `quota_remaining` and `quota_resets` (`agyBefore`).
+
+*(Zero-extra-quota rule: if `usagePageId` is already open in Chrome, read it in parallel with Step 2 via a single lightweight `evaluate_script` with `waitForStableDom: false` — never call `take_snapshot`, and never navigate the chat tab away from `/app`. Reading `/usage` consumes **0 Gemini Web quota**.)*
 
 #### Step 2 — Ensure `window.__geminiOffload` is mounted (once per tab)
 First check or dispatch directly:
@@ -87,15 +92,24 @@ Handle the returned `status`:
 - **`"needs_approval"`**: Gemini Web paused on a tool confirmation card (`pendingApproval.snippet`). Tell the user which tool needs approval in Chrome (and optionally link [references/permissions-guide.md](./references/permissions-guide.md) so they can switch trusted read-only tools to "Always allow"). After the user approves, resume with `poll()`.
 - **`"busy"` / `"error"`**: check `error` field; retry with `newChat: true` or verify the Gemini tab is signed in.
 
-#### Step 4 — Verify Real Tool Execution (Anti-Hallucination Guard)
-**MANDATORY** whenever the task required inspecting local files, commands, or GUI state. Run ONE lightweight command using `startedAt` from Step 3:
+#### Step 4 — Verify Real Tool Execution & Report Dual-Side Quota (1 parallel round)
+**MANDATORY** whenever the task required inspecting local files, commands, or GUI state. In **one parallel tool round** (0 extra turns):
+1. Call `swarm` with `action: "models"` and `all: true` to capture `agyAfter` (`quota_remaining` & `quota_resets`).
+2. If `usagePageId` (`https://gemini.google.com/usage`) is open, read `webAfter` via `chrome-devtools:evaluate_script` (`waitForStableDom: false`, calling `window.__geminiOffload?.readUsage()` or inline parser on `[data-usage-island-root]`).
+3. Run ONE lightweight command using `startedAt` from Step 3 (which verifies `audit.jsonl`, logs to `~/.config/agy-gemini-offload/usage.jsonl`, and formats the quota summary in one shot):
 
 ```bash
-node "<SKILL_DIR>/scripts/verify-audit.mjs" --since "<startedAt>" --compact
+node "<SKILL_DIR>/scripts/usage-ledger.mjs" record \
+  --since "<startedAt>" \
+  --compact \
+  --json '{"jobId":"<jobId>","mode":"<mode>","turns":1,"promptChars":<N>,"promptTokensEst":<N>,"responseChars":<N>,"responseTokensEst":<N>,"agyToolCalls":<N>,"agyBefore":{"pool":"<pool>","remainingPercent":<N>,"resetText":"<localTime>"},"agyAfter":{"pool":"<pool>","remainingPercent":<N>,"resetText":"<localTime>"},"webBefore":<webBeforeOrNull>,"webAfter":<webAfterOrNull>}'
 ```
 
-- If `totalCalls > 0`: real `@Gemination` / `cua-driver` calls executed; report the verified findings + exact tool summary to the user (or apply the verified code patch locally).
+*(If you don't have `agyAfter`/`webAfter` yet during this parallel round, pass `--since "<startedAt>" --compact` to `verify-audit.mjs` first, or compute the diff directly from `agyBefore`/`agyAfter` and `webBefore`/`webAfter` in the final response.)*
+
+- If `totalCalls > 0`: real `@Gemination` / `cua-driver` calls executed; report the verified findings + exact tool summary + the **额度消耗统计** block (Antigravity pool `before% → after%` + tool calls/tokens, and Gemini Web `/usage` current & weekly `%` + mode/turns/local tool calls).
 - If `hallucinationRisk: true` (`totalCalls === 0`): **DO NOT trust unverified local claims**. Either retry once in the same chat (`newChat: false`) explicitly instructing Gemini Web to call `@Gemination` tools first, or tell the user Gemini Web replied without calling local tools.
+- Users can also run `agy-gemini-offload usage` (or `npm run usage`) anytime to view today's and 7-day cumulative consumption across both sides.
 
 ---
 
