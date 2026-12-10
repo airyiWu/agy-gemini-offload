@@ -1,0 +1,38 @@
+{
+  "name": "agy-gemini-offload",
+  "version": "0.1.0",
+  "description": "Ultra-low-quota Antigravity Skill & toolkit to offload heavy local tasks (driver debugging, log analysis, GUI/browser automation) to Gemini Web via @Gemination + cua-driver.",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/airyiWu/agy-gemini-offload.git"
+  },
+  "homepage": "https://github.com/airyiWu/agy-gemini-offload#readme",
+  "bugs": {
+    "url": "https://github.com/airyiWu/agy-gemini-offload/issues"
+  },
+  "bin": {
+    "agy-gemini-offload": "./bin/cli.mjs"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "keywords": [
+    "antigravity",
+    "gemini",
+    "gemination",
+    "cua-driver",
+    "mcp",
+    "chrome-devtools",
+    "agent-skill",
+    "quota-optimization"
+  ],
+  "scripts": {
+    "build:driver": "node ./scripts/build-driver.mjs",
+    "doctor": "node ./bin/cli.mjs doctor",
+    "install:local": "node ./bin/cli.mjs install",
+    "audit": "node ./skill/gemini-web-offload/scripts/verify-audit.mjs",
+    "test": "node --test tests/*.test.mjs"
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "name": "agy-gemini-offload",
+  "displayName": "Gemini Web Offload",
+  "description": "Ultra-low-quota Antigravity skill that delegates heavy local tasks (driver debugging, log triage, codebase analysis, GUI/browser CUA) to Gemini Web via @Gemination + cua-driver.",
+  "suggestedPrompts": [
+    "Offload this driver bug triage to Gemini Web via @Gemination and return root cause + minimal patch plan",
+    "Use Gemini Web with @Gemination to analyze the latest build/dmesg logs in this workspace and verify tool audit logs",
+    "Check our Antigravity -> Gemini Web -> @Gemination + cua-driver offload pipeline health"
+  ]
+}
