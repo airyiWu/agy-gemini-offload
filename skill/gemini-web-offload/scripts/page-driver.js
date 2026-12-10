@@ -774,6 +774,24 @@
 
     state.attachedMentions = await setPromptText(editor, prompt, mentions);
 
+    // Abort before sending if a requested @-mention chip failed to attach: without it the
+    // connector is not mounted, Gemini would only hallucinate and burn quota.
+    const failedMentions = state.attachedMentions.filter((m) => !m.ok);
+    if (failedMentions.length && opts.requireMentions !== false) {
+      clearEditor(editor);
+      window.__geminiOffloadState = null;
+      return {
+        ok: false,
+        status: "mention_not_attached",
+        error:
+          "Requested @-mention chip not attached (" +
+          failedMentions.map((m) => `${m.name}: ${m.reason || "unknown"}`).join("; ") +
+          "). Nothing was sent. Check the connector at gemini.google.com/customize/connectors.",
+        failedMentions,
+        url: location.href,
+      };
+    }
+
     let sendBtn = null;
     for (let i = 0; i < 15; i++) {
       await sleep(150);

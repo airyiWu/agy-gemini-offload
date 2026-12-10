@@ -212,6 +212,7 @@ async function runCdpOffload(opts) {
       `window.__geminiOffload.offload(${JSON.stringify({
         prompt: opts.prompt,
         mentions: opts.mentions,
+        requireMentions: opts.requireMentions,
         newChat: opts.newChat,
         maxWaitSec: chunkSec,
         maxChars: opts.maxChars,
@@ -234,7 +235,7 @@ async function runCdpOffload(opts) {
       result.audit = analyzeAuditLog({ since: result.startedAt });
     }
 
-    if (opts.trackUsage) {
+    if (opts.trackUsage && result?.status !== "mention_not_attached") {
       const webUsageAfter = !opts.wsUrl
         ? await readUsageTabViaCdp(opts.cdpUrl, driverSrc, { reload: true })
         : null;
@@ -310,6 +311,7 @@ function parseArgs(argv) {
     else if (arg === "--max-chars" && argv[i + 1]) opts.maxChars = Number(argv[++i]);
     else if (arg === "--no-audit") opts.verifyAudit = false;
     else if (arg === "--no-usage") opts.trackUsage = false;
+    else if (arg === "--allow-no-chip") opts.requireMentions = false;
     else if (arg === "--markdown") opts.format = "markdown";
     else if (arg === "-h" || arg === "--help") {
       console.log(`Usage: cdp-offload.mjs [options]
@@ -319,6 +321,7 @@ Options:
   -o, --out <path>          Write full output to file
   --mention <name>          Attach Gemini Web @-mention chip (repeatable; default: Gemination)
   --no-mention              Send without attaching any @-mention chip
+  --allow-no-chip           Send even if a requested @-mention chip fails to attach (default: abort)
   --cdp-url <url>           Chrome CDP HTTP URL (default: http://127.0.0.1:9222)
   --ws-url <url>            Direct page WebSocket debugger URL
   --new-chat | --reuse-chat Start new chat (default) or reuse active chat

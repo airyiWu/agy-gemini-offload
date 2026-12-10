@@ -90,6 +90,7 @@ Handle the returned `status`:
   async () => await window.__geminiOffload.poll({ maxWaitSec: 110, maxChars: 16000 })
   ```
 - **`"needs_approval"`**: Gemini Web paused on a tool confirmation card (`pendingApproval.snippet`). Tell the user which tool needs approval in Chrome (and optionally link [references/permissions-guide.md](./references/permissions-guide.md) so they can switch trusted read-only tools to "Always allow"). After the user approves, resume with `poll()`.
+- **`"mention_not_attached"`**: The `@Gemination` chip could not be attached, so the connector is not mounted. Nothing was sent (no quota spent). Ask the user to check `gemini.google.com/customize/connectors` and re-run; pass `allowNoChip`/`requireMentions:false` (CLI `--allow-no-chip`) only to force sending anyway.
 - **`"busy"` / `"error"`**: check `error` field; retry with `newChat: true` or verify the Gemini tab is signed in.
 
 #### Step 4 — Verify Real Tool Execution & Report Dual-Side Quota (1 parallel round)
